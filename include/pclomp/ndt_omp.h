@@ -132,7 +132,7 @@ namespace pclomp
 			if (resolution_ != resolution)
 			{
 				resolution_ = resolution;
-				if (input_)
+				if (target_)
 					init();
 			}
 		}
