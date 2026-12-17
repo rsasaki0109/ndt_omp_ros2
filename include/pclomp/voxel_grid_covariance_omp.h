@@ -431,6 +431,13 @@ namespace pclomp
           return 0;
         }
 
+        // Without centroids the kdtree was not rebuilt and still holds the previous target's.
+        if (!voxel_centroids_ || voxel_centroids_->empty ())
+        {
+          k_sqr_distances.clear ();
+          return 0;
+        }
+
         // Find k-nearest neighbors in the occupied voxel centroid cloud
         std::vector<int> k_indices;
         k = kdtree_.nearestKSearch (point, k, k_indices, k_sqr_distances);
@@ -485,22 +492,30 @@ namespace pclomp
           return 0;
         }
 
+        // Without centroids the kdtree was not rebuilt and still holds the previous target's.
+        if (!voxel_centroids_ || voxel_centroids_->empty ())
+        {
+          k_sqr_distances.clear ();
+          return 0;
+        }
+
         // Find neighbors within radius in the occupied voxel centroid cloud
         std::vector<int> k_indices;
         int k = kdtree_.radiusSearch (point, radius, k_indices, k_sqr_distances, max_nn);
 
         // Find leaves corresponding to neighbors
         k_leaves.reserve (k);
-        for (std::vector<int>::iterator iter = k_indices.begin (); iter != k_indices.end (); iter++)
+        for (int i = 0; i < k; ++i)
         {
-		  LeafConstPtr leaf = findLeaf(voxel_centroids_leaf_indices_[*iter]);
-		  if (leaf == nullptr) {
-			  std::cerr << "error : could not find the leaf corresponding to the voxel" << std::endl;
-			  std::cin.ignore(1);
-		  }
+          LeafConstPtr leaf = findLeaf (voxel_centroids_leaf_indices_[k_indices[i]]);
+          if (leaf == nullptr)
+            continue;
+          // Keep each distance at the index of its leaf.
+          k_sqr_distances[k_leaves.size ()] = k_sqr_distances[i];
           k_leaves.push_back (leaf);
         }
-        return k;
+        k_sqr_distances.resize (k_leaves.size ());
+        return static_cast<int> (k_leaves.size ());
       }
 
       /** \brief Search for all the nearest occupied voxels of the query point in a given radius.

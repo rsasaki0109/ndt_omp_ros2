@@ -5,6 +5,8 @@
 // neighbourhoods must be the ones a lookup in getLeaves() gives, in the same order, and
 // a copy must hand out its own leaves. NDT sums the derivatives in per-thread locals;
 // the score, gradient and Hessian must not depend on the thread count.
+//
+// The kdtree searches must not return voxels of a previous target, nor a null leaf.
 #include <gtest/gtest.h>
 
 #include <pcl/filters/voxel_grid.h>
@@ -161,6 +163,99 @@ TEST(VoxelGridNeighbourhoods, FilteringAgainReplacesTheLeaves)
   grid.setInputCloud(makeCloud(0.5f, 5));
   grid.filter(true);
   EXPECT_GT(expectNeighbourhoodsMatchLeafMap(grid), 10000u);
+}
+
+// Points 2 m apart: every 1 m voxel holds one point, too few for a distribution.
+Cloud::Ptr makeSparseCloud()
+{
+  Cloud::Ptr cloud(new Cloud);
+  for (int i = 0; i < 100; ++i) {
+    cloud->push_back(Point(2.0f * (i % 10) - 9.0f, 2.0f * (i / 10) - 9.0f, 0.5f));
+  }
+  return cloud;
+}
+
+TEST(VoxelGridKdtree, FindsNothingWithoutUsableVoxels)
+{
+  Grid grid = makeGrid(makeCloud(0.0f, 8));
+  std::vector<Grid::LeafConstPtr> leaves;
+  std::vector<float> distances;
+  const Point query(0.5f, 0.5f, 0.0f);
+  ASSERT_GT(grid.radiusSearch(query, 1.0, leaves, distances), 0);
+
+  grid.setInputCloud(makeSparseCloud());
+  grid.filter(true);
+  ASSERT_TRUE(grid.getCentroids()->empty());
+  EXPECT_EQ(grid.radiusSearch(query, 1.0, leaves, distances), 0);
+  EXPECT_TRUE(leaves.empty());
+  EXPECT_TRUE(distances.empty());
+  EXPECT_EQ(grid.nearestKSearch(query, 3, leaves, distances), 0);
+  EXPECT_TRUE(leaves.empty());
+  EXPECT_TRUE(distances.empty());
+}
+
+TEST(VoxelGridKdtree, AlignsToTargetsWithoutUsableVoxels)
+{
+  const Cloud::Ptr dense = makeCloud(0.0f, 9);
+  pcl::VoxelGrid<Point> downsample;
+  downsample.setLeafSize(0.7f, 0.7f, 0.7f);
+  downsample.setInputCloud(makeCloud(0.0f, 11));
+  Cloud::Ptr source(new Cloud);
+  downsample.filter(*source);
+  pclomp::NormalDistributionsTransform<Point, Point> ndt;
+  ndt.setResolution(1.0);
+  ndt.setNumThreads(2);
+  ndt.setNeighborhoodSearchMethod(pclomp::KDTREE);
+  ndt.setInputSource(source);
+  Cloud aligned;
+  // As the first target, and in place of a usable one.
+  ndt.setInputTarget(makeSparseCloud());
+  ndt.align(aligned);
+  EXPECT_EQ(ndt.getTransformationProbability(), 0.0);
+  ndt.setInputTarget(dense);
+  ndt.align(aligned);
+  EXPECT_GT(ndt.getTransformationProbability(), 1.0);
+  ndt.setInputTarget(makeSparseCloud());
+  ndt.align(aligned);
+  EXPECT_EQ(ndt.getTransformationProbability(), 0.0);
+}
+
+// Loses one leaf, which the public interface cannot do.
+class LeafLosingGrid : public Grid
+{
+public:
+  void lose(LeafConstPtr lost)
+  {
+    for (auto it = leaves_.begin(); it != leaves_.end(); ++it) {
+      if (&it->second == lost) {
+        leaves_.erase(it);
+        break;
+      }
+    }
+    leaf_table_.clear();
+  }
+};
+
+TEST(VoxelGridKdtree, SkipsAMissingLeafAndItsDistance)
+{
+  LeafLosingGrid grid;
+  grid.setLeafSize(1.0f, 1.0f, 1.0f);
+  grid.setInputCloud(makeCloud(0.0f, 10));
+  grid.filter(true);
+  std::vector<Grid::LeafConstPtr> leaves;
+  std::vector<float> distances;
+  const Point query(0.5f, 0.5f, 0.0f);
+  ASSERT_GE(grid.radiusSearch(query, 1.5, leaves, distances), 3);
+
+  std::vector<Grid::LeafConstPtr> expected_leaves = leaves;
+  std::vector<float> expected_distances = distances;
+  expected_leaves.erase(expected_leaves.begin() + 1);
+  expected_distances.erase(expected_distances.begin() + 1);
+  grid.lose(leaves[1]);
+  EXPECT_EQ(
+    grid.radiusSearch(query, 1.5, leaves, distances), static_cast<int>(expected_leaves.size()));
+  EXPECT_EQ(leaves, expected_leaves);
+  EXPECT_EQ(distances, expected_distances);
 }
 
 // Exposes one derivative pass of NDT at the identity.
