@@ -7,6 +7,7 @@
 // the score, gradient and Hessian must not depend on the thread count.
 #include <gtest/gtest.h>
 
+#include <pcl/common/transforms.h>
 #include <pcl/filters/voxel_grid.h>
 #include <pcl/point_types.h>
 #include <pclomp/ndt_omp.h>
@@ -226,6 +227,37 @@ TEST(NdtDerivatives, DoNotDependOnTheThreadCount)
       EXPECT_LE((hessian - reference_hessian).norm(), tolerance * reference_hessian.norm())
         << "method " << method << ", " << threads << " threads";
     }
+  }
+}
+
+// Guess and prior are both the true pose, so the prior must not move the result. Eigen's
+// eulerAngles() gives a negative roll as roll + pi.
+TEST(NdtRotationPrior, HoldsForBothSignsOfRoll)
+{
+  const Cloud::Ptr target = makeCloud(0.0f, 16);
+  pcl::VoxelGrid<Point> downsample;
+  downsample.setLeafSize(0.7f, 0.7f, 0.7f);
+  downsample.setInputCloud(makeCloud(0.0f, 17));
+  Cloud scan;
+  downsample.filter(scan);
+  using Ndt = pclomp::NormalDistributionsTransform<Point, Point>;
+  for (const double roll : {0.02, -0.02}) {
+    Eigen::Matrix<double, 6, 1> p;
+    p << 0.1, 0.0, 0.0, roll, 0.03, -0.5;
+    Eigen::Matrix4f truth;
+    Ndt::convertTransform(p, truth);
+    Cloud::Ptr source(new Cloud);
+    pcl::transformPointCloud(scan, *source, Eigen::Matrix4f(truth.inverse()));
+    Ndt ndt;
+    ndt.setResolution(1.0);
+    ndt.setNumThreads(2);
+    ndt.setTransformationEpsilon(0.01);
+    ndt.setInputTarget(target);
+    ndt.setInputSource(source);
+    ndt.setRotationPrior(p.tail<3>(), 1e5, false);
+    Cloud aligned;
+    ndt.align(aligned, truth);
+    EXPECT_LT((ndt.getFinalTransformation() - truth).cwiseAbs().maxCoeff(), 0.05f) << "roll " << roll;
   }
 }
 

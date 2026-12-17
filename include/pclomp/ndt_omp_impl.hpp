@@ -120,6 +120,15 @@ pclomp::NormalDistributionsTransform<PointSource, PointTarget>::computeTransform
   Eigen::Matrix<double, 6, 1> p, delta_p, score_gradient;
   Eigen::Vector3f init_translation = eig_transformation.translation ();
   Eigen::Vector3f init_rotation = eig_transformation.rotation ().eulerAngles (0, 1, 2);
+  // Eigen keeps the first angle in [0, pi], so a negative roll comes back as roll + pi with the
+  // other angles turned too. The rotation prior compares single angles: give it the equal set
+  // with the pitch within 90 degrees.
+  if (has_rotation_prior_ && std::abs (init_rotation (1)) > M_PI_2)
+  {
+    init_rotation (0) -= M_PI;
+    init_rotation (1) = std::copysign (M_PI, init_rotation (1)) - init_rotation (1);
+    init_rotation (2) -= std::copysign (M_PI, init_rotation (2));
+  }
   p << init_translation (0), init_translation (1), init_translation (2),
   init_rotation (0), init_rotation (1), init_rotation (2);
 
