@@ -53,6 +53,9 @@ template<typename PointT> void
 pclomp::VoxelGridCovariance<PointT>::applyFilter (PointCloud &output)
 {
   voxel_centroids_leaf_indices_.clear ();
+  // Before the early returns, so that a rejected input does not leave the previous leaves in use.
+  leaves_.clear ();
+  leaf_table_.clear ();
 
   // Has the input dataset been set already?
   if (!input_)
@@ -98,11 +101,6 @@ pclomp::VoxelGridCovariance<PointT>::applyFilter (PointCloud &output)
   // Compute the number of divisions needed along all axis
   div_b_ = max_b_ - min_b_ + Eigen::Vector4i::Ones ();
   div_b_[3] = 0;
-
-  // Clear the leaves
-  leaves_.clear ();
-  leaf_table_.clear ();
-//  leaves_.reserve(8192);
 
   // Set up the division multiplier
   divb_mul_ = Eigen::Vector4i (1, div_b_[0], div_b_[0] * div_b_[1], 0);
