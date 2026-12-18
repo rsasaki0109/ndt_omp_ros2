@@ -259,6 +259,49 @@ TEST(VoxelGridKdtree, SkipsAMissingLeafAndItsDistance)
   EXPECT_EQ(distances, expected_distances);
 }
 
+// A cloud elsewhere, with one point so far away that the voxel indices would overflow.
+Cloud::Ptr makeOversizedCloud()
+{
+  const Cloud::Ptr cloud = makeCloud(500.0f, 12);
+  cloud->push_back(Point(90000.0f, 90000.0f, 200.0f));
+  return cloud;
+}
+
+TEST(OversizedTarget, LeavesNoVoxelsOfThePreviousOne)
+{
+  Grid grid = makeGrid(makeCloud(0.0f, 13));
+  const Point query(0.5f, 0.5f, 0.0f);
+  std::vector<Grid::LeafConstPtr> leaves;
+  ASSERT_GT(grid.getNeighborhoodAtPoint7(query, leaves), 0);
+  grid.setInputCloud(makeOversizedCloud());
+  grid.filter(true);
+  EXPECT_TRUE(grid.getLeaves().empty());
+  EXPECT_EQ(grid.getNeighborhoodAtPoint7(query, leaves), 0);
+}
+
+TEST(OversizedTarget, IsNotAlignedToThePreviousOne)
+{
+  pcl::VoxelGrid<Point> downsample;
+  downsample.setLeafSize(0.7f, 0.7f, 0.7f);
+  downsample.setInputCloud(makeCloud(0.0f, 14));
+  Cloud::Ptr source(new Cloud);
+  downsample.filter(*source);
+  for (const auto method : {pclomp::KDTREE, pclomp::DIRECT26, pclomp::DIRECT7, pclomp::DIRECT1}) {
+    pclomp::NormalDistributionsTransform<Point, Point> ndt;
+    ndt.setResolution(1.0);
+    ndt.setNumThreads(2);
+    ndt.setNeighborhoodSearchMethod(method);
+    ndt.setInputSource(source);
+    Cloud aligned;
+    ndt.setInputTarget(makeCloud(0.0f, 15));
+    ndt.align(aligned);
+    EXPECT_GT(ndt.getTransformationProbability(), 1.0) << "method " << method;
+    ndt.setInputTarget(makeOversizedCloud());
+    ndt.align(aligned);
+    EXPECT_EQ(ndt.getTransformationProbability(), 0.0) << "method " << method;
+  }
+}
+
 // Exposes one derivative pass of NDT, at the identity or at a given pose.
 class NdtProbe : public pclomp::NormalDistributionsTransform<Point, Point>
 {
