@@ -137,6 +137,28 @@ namespace pclomp
 			}
 		}
 
+		/** \brief Use the sample covariance of each voxel's points (off by default).
+		  * See VoxelGridCovariance::setSampleCovariance(). Rebuilds the voxels if a target is set.
+		  * \param[in] sample_covariance true for the sample covariance
+		  */
+		inline void
+			setSampleCovariance(bool sample_covariance)
+		{
+			if (target_cells_.getSampleCovariance() != sample_covariance)
+			{
+				target_cells_.setSampleCovariance(sample_covariance);
+				if (target_)
+					init();
+			}
+		}
+
+		/** \brief Get whether the sample covariance of each voxel's points is used. */
+		inline bool
+			getSampleCovariance() const
+		{
+			return target_cells_.getSampleCovariance();
+		}
+
 		/** \brief Get voxel grid resolution.
 		  * \return side length of voxels
 		  */

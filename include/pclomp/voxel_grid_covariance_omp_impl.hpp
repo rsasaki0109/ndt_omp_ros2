@@ -333,8 +333,17 @@ pclomp::VoxelGridCovariance<PointT>::applyFilter (PointCloud &output)
         voxel_centroids_leaf_indices_.push_back (static_cast<int> (it->first));
 
       // Single pass covariance calculation
-      leaf.cov_ = (leaf.cov_ - 2 * (pt_sum * leaf.mean_.transpose ())) / leaf.nr_points + leaf.mean_ * leaf.mean_.transpose ();
-      leaf.cov_ *= (leaf.nr_points - 1.0) / leaf.nr_points;
+      if (sample_covariance_)
+      {
+        // cov_ starts as the identity (Leaf constructor): remove it, then use the unbiased factor.
+        leaf.cov_ = (leaf.cov_ - Eigen::Matrix3d::Identity () - 2 * (pt_sum * leaf.mean_.transpose ())) / leaf.nr_points + leaf.mean_ * leaf.mean_.transpose ();
+        leaf.cov_ *= leaf.nr_points / (leaf.nr_points - 1.0);
+      }
+      else
+      {
+        leaf.cov_ = (leaf.cov_ - 2 * (pt_sum * leaf.mean_.transpose ())) / leaf.nr_points + leaf.mean_ * leaf.mean_.transpose ();
+        leaf.cov_ *= (leaf.nr_points - 1.0) / leaf.nr_points;
+      }
 
       //Normalize Eigen Val such that max no more than 100x min.
       eigensolver.compute (leaf.cov_);
