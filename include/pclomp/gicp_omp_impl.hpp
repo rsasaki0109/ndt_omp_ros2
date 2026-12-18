@@ -410,6 +410,13 @@ pclomp::GeneralizedIterativeClosestPoint<PointSource, PointTarget>::computeTrans
   double dist_threshold = corr_dist_threshold_ * corr_dist_threshold_;
   pcl::transformPointCloud(output, output, guess);
 
+  // A cloud with fewer than k_correspondences_ points has no covariances: keep the guess, not converged.
+  if (input_covariances_->empty () || target_covariances_->empty ())
+  {
+    final_transformation_ = guess;
+    return;
+  }
+
   while(!converged_)
   {
     // guess corresponds to base_t and transformation_ to t

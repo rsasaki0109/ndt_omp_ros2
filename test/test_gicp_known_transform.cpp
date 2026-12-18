@@ -78,3 +78,45 @@ TEST(GicpOmp, SameTransformOnEveryThreadCount) {
   }
   omp_set_num_threads(default_threads);
 }
+// A cloud with fewer points than the covariances need ends the alignment at the guess,
+// and the same object works again with the next good cloud.
+void expectTooFewPointsThenRecovery(bool few_source) {
+  const Cloud::Ptr target = makeTarget();
+  Eigen::Matrix4f truth=Eigen::Matrix4f::Identity();
+  truth.block<3,1>(0,3)=Eigen::Vector3f(.08f,-.04f,.03f);
+  Cloud::Ptr source(new Cloud);
+  pcl::transformPointCloud(*target,*source,truth.inverse().eval());
+  const Cloud::Ptr good = few_source ? source : target;
+  Eigen::Matrix4f guess=Eigen::Matrix4f::Identity();
+  guess(0,3)=.02f;
+  const auto configure=[](auto & reg) {
+    reg.setCorrespondenceRandomness(20);reg.setMaxCorrespondenceDistance(.5);
+    reg.setTransformationEpsilon(.0001);reg.setMaximumIterations(40);
+  };
+  pclomp::GeneralizedIterativeClosestPoint<Point,Point> fresh, reg;
+  configure(fresh);configure(reg);
+  fresh.setInputSource(source);fresh.setInputTarget(target);
+  Cloud aligned;fresh.align(aligned,guess);
+  ASSERT_TRUE(fresh.hasConverged());
+
+  const auto set=[&](const Cloud::Ptr & cloud) {
+    if (few_source) reg.setInputSource(cloud); else reg.setInputTarget(cloud);
+  };
+  reg.setInputSource(source);reg.setInputTarget(target);
+  reg.align(aligned,guess);  // the covariances of the good clouds are cached now
+  for (const std::size_t points : {1u,13u,19u}) {
+    Cloud::Ptr few(new Cloud);
+    few->insert(few->end(),good->begin(),good->begin()+points);
+    set(few);
+    reg.align(aligned,guess);
+    EXPECT_FALSE(reg.hasConverged()) << points << " points";
+    EXPECT_EQ(reg.getFinalTransformation(),guess) << points << " points";
+    EXPECT_EQ(aligned.size(),few_source ? points : source->size());
+  }
+  set(good);
+  reg.align(aligned,guess);
+  EXPECT_TRUE(reg.hasConverged());
+  EXPECT_LT((reg.getFinalTransformation()-fresh.getFinalTransformation()).cwiseAbs().maxCoeff(),1e-5f);
+}
+TEST(GicpOmp, TooFewSourcePoints) { expectTooFewPointsThenRecovery(true); }
+TEST(GicpOmp, TooFewTargetPoints) { expectTooFewPointsThenRecovery(false); }
