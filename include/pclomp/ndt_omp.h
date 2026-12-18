@@ -182,6 +182,21 @@ namespace pclomp
 			outlier_ratio_ = outlier_ratio;
 		}
 
+		/** \brief Correctly spelt names of getOulierRatio() and setOulierRatio(), as in koide3/ndt_omp.
+		  * The old names stay for existing callers.
+		  */
+		inline double
+			getOutlierRatio() const
+		{
+			return (outlier_ratio_);
+		}
+
+		inline void
+			setOutlierRatio(double outlier_ratio)
+		{
+			outlier_ratio_ = outlier_ratio;
+		}
+
 		inline void setNeighborhoodSearchMethod(NeighborSearchMethod method) {
 			search_method = method;
 		}
