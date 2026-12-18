@@ -357,3 +357,25 @@ TEST(NdtRotationPrior, HoldsForBothSignsOfRoll)
 }
 
 }  // namespace
+
+TEST(NdtScore, UsesTheChosenNeighbourSearch)
+{
+  // Points in the cell [0, 1)^3 only; the scored point lies in the empty cell next to it,
+  // 0.8 m from that cell's mean, so a 1 m radius search finds the cell and DIRECT1 does not.
+  Cloud::Ptr target(new Cloud);
+  std::mt19937 rng(3);
+  std::uniform_real_distribution<float> inside(0.2f, 0.8f);
+  for (int i = 0; i < 50; ++i) {
+    target->push_back(Point(inside(rng), inside(rng), inside(rng)));
+  }
+  Cloud scored;
+  scored.push_back(Point(1.3f, 0.5f, 0.5f));
+
+  pclomp::NormalDistributionsTransform<Point, Point> ndt;
+  ndt.setResolution(1.0);
+  ndt.setInputTarget(target);
+  ndt.setNeighborhoodSearchMethod(pclomp::KDTREE);
+  EXPECT_NE(ndt.calculateScore(scored), 0.0);
+  ndt.setNeighborhoodSearchMethod(pclomp::DIRECT1);
+  EXPECT_EQ(ndt.calculateScore(scored), 0.0);
+}
