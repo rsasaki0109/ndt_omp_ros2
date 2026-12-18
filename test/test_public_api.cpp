@@ -61,3 +61,12 @@ TEST(PublicApi, PtrIsThePclRegistrationPointer)
     new pclomp::GeneralizedIterativeClosestPoint<P, P>());
   EXPECT_TRUE(registration);
 }
+
+TEST(PublicApi, OutlierRatioUnderBothSpellings)
+{
+  pclomp::NormalDistributionsTransform<pcl::PointXYZ, pcl::PointXYZ> ndt;
+  ndt.setOutlierRatio(0.3);
+  EXPECT_DOUBLE_EQ(ndt.getOulierRatio(), 0.3);
+  ndt.setOulierRatio(0.4);
+  EXPECT_DOUBLE_EQ(ndt.getOutlierRatio(), 0.4);
+}
