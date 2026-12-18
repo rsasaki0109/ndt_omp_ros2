@@ -379,3 +379,74 @@ TEST(NdtScore, UsesTheChosenNeighbourSearch)
   ndt.setNeighborhoodSearchMethod(pclomp::DIRECT1);
   EXPECT_EQ(ndt.calculateScore(scored), 0.0);
 }
+
+// Points in one 1 m voxel, and their historical and sample covariance.
+struct OneVoxel
+{
+  Cloud::Ptr cloud{new Cloud};
+  Eigen::Matrix3d historical;
+  Eigen::Matrix3d sample;
+};
+
+OneVoxel makeOneVoxel(int count)
+{
+  OneVoxel voxel;
+  std::mt19937 random(18);
+  std::uniform_real_distribution<float> xy(0.05f, 0.95f);
+  std::normal_distribution<float> z(0.5f, 0.05f);
+  Eigen::MatrixXd points(3, count);
+  for (int i = 0; i < count; ++i) {
+    voxel.cloud->push_back(Point(xy(random), xy(random), z(random)));
+    points.col(i) = voxel.cloud->back().getVector3fMap().cast<double>();
+  }
+  points.colwise() -= points.rowwise().mean().eval();
+  const Eigen::Matrix3d scatter = points * points.transpose();
+  voxel.sample = scatter / (count - 1);
+  // The default: the sum starts from the identity and is scaled by (n - 1) / n.
+  voxel.historical = (scatter + Eigen::Matrix3d::Identity()) / count * (count - 1.0) / count;
+  return voxel;
+}
+
+TEST(VoxelCovariance, SampleCovarianceIsOptIn)
+{
+  for (const int count : {10, 100, 1000}) {
+    const OneVoxel voxel = makeOneVoxel(count);
+    for (const bool sample : {false, true}) {
+      Grid grid;
+      EXPECT_FALSE(grid.getSampleCovariance());
+      grid.setSampleCovariance(sample);
+      grid.setLeafSize(1.0f, 1.0f, 1.0f);
+      grid.setInputCloud(voxel.cloud);
+      grid.filter(true);
+      ASSERT_EQ(grid.getLeaves().size(), 1u);
+      const Eigen::Matrix3d covariance = grid.getLeaves().begin()->second.getCov();
+      const Eigen::Matrix3d & expected = sample ? voxel.sample : voxel.historical;
+      EXPECT_LT((covariance - expected).cwiseAbs().maxCoeff(), 1e-6) << count << " points, sample " << sample;
+    }
+  }
+}
+
+class NdtCells : public pclomp::NormalDistributionsTransform<Point, Point>
+{
+public:
+  Eigen::Matrix3d onlyCovariance()
+  {
+    EXPECT_EQ(target_cells_.getLeaves().size(), 1u);
+    return target_cells_.getLeaves().begin()->second.getCov();
+  }
+};
+
+// Switching after setInputTarget() rebuilds the voxels, in both directions.
+TEST(VoxelCovariance, NdtSwitchRebuildsTheTarget)
+{
+  const OneVoxel voxel = makeOneVoxel(100);
+  NdtCells ndt;
+  ndt.setResolution(1.0);
+  ndt.setInputTarget(voxel.cloud);
+  EXPECT_LT((ndt.onlyCovariance() - voxel.historical).cwiseAbs().maxCoeff(), 1e-6);
+  ndt.setSampleCovariance(true);
+  EXPECT_TRUE(ndt.getSampleCovariance());
+  EXPECT_LT((ndt.onlyCovariance() - voxel.sample).cwiseAbs().maxCoeff(), 1e-6);
+  ndt.setSampleCovariance(false);
+  EXPECT_LT((ndt.onlyCovariance() - voxel.historical).cwiseAbs().maxCoeff(), 1e-6);
+}

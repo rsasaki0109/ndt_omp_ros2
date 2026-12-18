@@ -208,6 +208,7 @@ namespace pclomp
         searchable_ (true),
         min_points_per_voxel_ (6),
         min_covar_eigvalue_mult_ (0.01),
+        sample_covariance_ (false),
         leaves_ (),
         voxel_centroids_ (),
         voxel_centroids_leaf_indices_ (),
@@ -263,6 +264,24 @@ namespace pclomp
       getCovEigValueInflationRatio ()
       {
         return min_covar_eigvalue_mult_;
+      }
+
+      /** \brief Use the sample covariance of each voxel's points (off by default).
+        * Off keeps the historical covariance, which adds I / n and scales by (n - 1) / n.
+        * Turning it on changes alignment scores; tuned thresholds need new values.
+        * \param[in] sample_covariance true for the sample covariance
+        */
+      inline void
+      setSampleCovariance (bool sample_covariance)
+      {
+        sample_covariance_ = sample_covariance;
+      }
+
+      /** \brief Get whether the sample covariance of each voxel's points is used. */
+      inline bool
+      getSampleCovariance () const
+      {
+        return sample_covariance_;
       }
 
       /** \brief Filter cloud and initializes voxel structure.
@@ -553,6 +572,9 @@ namespace pclomp
 
       /** \brief Minimum allowable ratio between eigenvalues to prevent singular covariance matrices. */
       double min_covar_eigvalue_mult_;
+
+      /** \brief Use the sample covariance of each voxel's points instead of the historical one. */
+      bool sample_covariance_;
 
       /** \brief Voxel structure containing all leaf nodes (includes voxels with less than a sufficient number of points). */
 	  Map leaves_;
