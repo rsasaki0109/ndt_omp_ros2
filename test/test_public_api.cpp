@@ -50,3 +50,14 @@ TEST(PublicApi, ResolutionAppliesInAnyOrder)
   EXPECT_GT(expected, 0.0);
   EXPECT_EQ(probability(true), expected);
 }
+
+TEST(PublicApi, PtrIsThePclRegistrationPointer)
+{
+  using P = pcl::PointXYZ;
+  pcl::Registration<P, P>::Ptr registration(
+    pclomp::NormalDistributionsTransform<P, P>::Ptr(new pclomp::NormalDistributionsTransform<P, P>()));
+  EXPECT_EQ(registration->getClassName(), "NormalDistributionsTransform");
+  registration = pclomp::GeneralizedIterativeClosestPoint<P, P>::Ptr(
+    new pclomp::GeneralizedIterativeClosestPoint<P, P>());
+  EXPECT_TRUE(registration);
+}
