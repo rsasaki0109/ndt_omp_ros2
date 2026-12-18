@@ -259,7 +259,7 @@ TEST(VoxelGridKdtree, SkipsAMissingLeafAndItsDistance)
   EXPECT_EQ(distances, expected_distances);
 }
 
-// Exposes one derivative pass of NDT at the identity.
+// Exposes one derivative pass of NDT, at the identity or at a given pose.
 class NdtProbe : public pclomp::NormalDistributionsTransform<Point, Point>
 {
 public:
@@ -269,7 +269,68 @@ public:
     Eigen::Matrix<double, 6, 1> p = Eigen::Matrix<double, 6, 1>::Zero();
     return computeDerivatives(gradient, hessian, source, p, true);
   }
+
+  double derivativesAt(
+    Eigen::Matrix<double, 6, 1> p, Eigen::Matrix<double, 6, 1> & gradient,
+    Eigen::Matrix<double, 6, 6> & hessian)
+  {
+    Eigen::Matrix4f transform;
+    convertTransform(p, transform);
+    Cloud source;
+    pcl::transformPointCloud(*input_, source, transform);
+    return computeDerivatives(gradient, hessian, source, p, true);
+  }
 };
+
+// The Hessian is the derivative of the gradient, at a pose with a large pitch too. One voxel and
+// points near its centre keep the correspondences fixed.
+TEST(NdtDerivatives, HessianMatchesFiniteDifferences)
+{
+  using Vector6 = Eigen::Matrix<double, 6, 1>;
+  using Matrix6 = Eigen::Matrix<double, 6, 6>;
+  std::mt19937 random(3);
+  std::normal_distribution<float> noise(0.0f, 1.0f);
+  Cloud::Ptr target(new Cloud);
+  for (int i = 0; i < 300; ++i) {
+    target->push_back(
+      Point(
+        0.5f + 0.12f * noise(random), 0.5f + 0.12f * noise(random), 0.5f + 0.12f * noise(random)));
+  }
+  Vector6 pose;
+  pose << 1.0, -2.0, 0.5, 0.2, 0.6, 0.4;
+  Eigen::Matrix4f transform;
+  NdtProbe::convertTransform(pose, transform);
+  Cloud scan;
+  for (int i = 0; i < 400; ++i) {
+    scan.push_back(
+      Point(
+        0.56f + 0.06f * noise(random), 0.45f + 0.06f * noise(random),
+        0.53f + 0.06f * noise(random)));
+  }
+  Cloud::Ptr source(new Cloud);
+  pcl::transformPointCloud(scan, *source, Eigen::Matrix4f(transform.inverse()));
+
+  NdtProbe ndt;
+  ndt.setNumThreads(1);
+  ndt.setNeighborhoodSearchMethod(pclomp::DIRECT1);
+  ndt.setInputTarget(target);
+  ndt.setInputSource(source);
+  Vector6 gradient;
+  Matrix6 hessian, unused, numeric;
+  ndt.derivativesAt(pose, gradient, hessian);
+  const double step = 1e-3;
+  for (int i = 0; i < 6; ++i) {
+    Vector6 before = pose, after = pose, gradient_before, gradient_after;
+    before(i) -= step;
+    after(i) += step;
+    ndt.derivativesAt(before, gradient_before, unused);
+    ndt.derivativesAt(after, gradient_after, unused);
+    numeric.col(i) = (gradient_after - gradient_before) / (2.0 * step);
+  }
+  const double tolerance = 1e-3 * numeric.cwiseAbs().maxCoeff();
+  EXPECT_LT((hessian - numeric).cwiseAbs().maxCoeff(), tolerance)
+    << "analytic\n" << hessian << "\nnumeric\n" << numeric;
+}
 
 TEST(NdtDerivatives, DoNotDependOnTheThreadCount)
 {
