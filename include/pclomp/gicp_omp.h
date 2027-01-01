@@ -274,6 +274,9 @@ namespace pclomp
       /** \brief base transformation */
       Eigen::Matrix4f base_transformation_;
 
+      /** \brief Centroid of the source at the guess (w = 0), the origin the solver works in. */
+      Eigen::Vector4f center_ = Eigen::Vector4f::Zero ();
+
       /** \brief Temporary pointer to the source dataset. */
       const PointCloudSource *tmp_src_;
 
