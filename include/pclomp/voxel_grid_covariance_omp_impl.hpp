@@ -47,6 +47,7 @@
 #include "voxel_grid_covariance_omp.h"
 #include <Eigen/Dense>
 #include <Eigen/Cholesky>
+#include <unordered_map>
 
 //////////////////////////////////////////////////////////////////////////////////////////
 template<typename PointT> void
@@ -208,6 +209,8 @@ pclomp::VoxelGridCovariance<PointT>::applyFilter (PointCloud &output)
   // No distance filtering, process all data
   else
   {
+    // leaves_ stays an ordered map; looking each point's leaf up in it took most of the time.
+    std::unordered_map<int, Leaf*> found;
     // First pass: go over all points and insert them into the right leaf
     for (size_t cp = 0; cp < input_->points.size (); ++cp)
     {
@@ -226,7 +229,10 @@ pclomp::VoxelGridCovariance<PointT>::applyFilter (PointCloud &output)
       int idx = ijk0 * divb_mul_[0] + ijk1 * divb_mul_[1] + ijk2 * divb_mul_[2];
 
       //int idx = (((input_->points[cp].getArray4fmap () * inverse_leaf_size_).template cast<int> ()).matrix () - min_b_).dot (divb_mul_);
-      Leaf& leaf = leaves_[idx];
+      Leaf*& slot = found[idx];
+      if (slot == nullptr)
+        slot = &leaves_[idx];
+      Leaf& leaf = *slot;
       if (leaf.nr_points == 0)
       {
         leaf.centroid.resize (centroid_size);
