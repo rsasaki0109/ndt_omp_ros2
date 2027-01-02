@@ -43,6 +43,7 @@
 #include <utility>
 #include <vector>
 #include <boost/shared_ptr.hpp>
+#include <pcl/common/centroid.h>
 #include <pcl/registration/exceptions.h>
 
 ////////////////////////////////////////////////////////////////////////////////////////
@@ -82,19 +83,24 @@ pclomp::GeneralizedIterativeClosestPoint<PointSource, PointTarget>::computeCovar
     // Find the covariance matrix
     for(int j = 0; j < k_correspondences_; j++) {
       const PointT &pt = (*cloud)[nn_indecies[j]];
+      // Relative to the query point, as in PCL: the float squares of map coordinates
+      // are larger than the spread of the neighbours a few hundred metres from the origin.
+      const double x = pt.x - query_point.x;
+      const double y = pt.y - query_point.y;
+      const double z = pt.z - query_point.z;
 
-      mean[0] += pt.x;
-      mean[1] += pt.y;
-      mean[2] += pt.z;
+      mean[0] += x;
+      mean[1] += y;
+      mean[2] += z;
 
-      cov(0,0) += pt.x*pt.x;
+      cov(0,0) += x*x;
 
-      cov(1,0) += pt.y*pt.x;
-      cov(1,1) += pt.y*pt.y;
+      cov(1,0) += y*x;
+      cov(1,1) += y*y;
 
-      cov(2,0) += pt.z*pt.x;
-      cov(2,1) += pt.z*pt.y;
-      cov(2,2) += pt.z*pt.z;
+      cov(2,0) += z*x;
+      cov(2,1) += z*y;
+      cov(2,2) += z*z;
     }
 
     mean /= static_cast<double> (k_correspondences_);
@@ -193,9 +199,11 @@ pclomp::GeneralizedIterativeClosestPoint<PointSource, PointTarget>::estimateRigi
   }
   // Set the initial solution
   Vector6d x = Vector6d::Zero ();
-  x[0] = transformation_matrix (0,3);
-  x[1] = transformation_matrix (1,3);
-  x[2] = transformation_matrix (2,3);
+  // The solver works around center_ instead of the map origin: far from the origin a small
+  // rotation is also a large translation, and the line search then gives up on both.
+  const Eigen::Vector3d center = center_.head<3> ().template cast<double> ();
+  x.head<3> () = transformation_matrix.topRightCorner<3,1> ().template cast<double> () - center +
+                 transformation_matrix.topLeftCorner<3,3> ().template cast<double> () * center;
   x[3] = std::atan2 (transformation_matrix (2,1), transformation_matrix (2,2));
   x[4] = asin (-transformation_matrix (2,0));
   x[5] = std::atan2 (transformation_matrix (1,0), transformation_matrix (0,0));
@@ -237,6 +245,8 @@ pclomp::GeneralizedIterativeClosestPoint<PointSource, PointTarget>::estimateRigi
     PCL_DEBUG ("BFGS solver finished with exit code %i \n", result);
     transformation_matrix.setIdentity();
     applyState(transformation_matrix, x);
+    transformation_matrix.topRightCorner<3,1> () = (x.head<3> () + center -
+      transformation_matrix.topLeftCorner<3,3> ().template cast<double> () * center).template cast<float> ();
   }
   else
     PCL_THROW_EXCEPTION(pcl::SolverDidntConvergeException,
@@ -263,9 +273,9 @@ pclomp::GeneralizedIterativeClosestPoint<PointSource, PointTarget>::Optimization
     for(int i = 0; i < m; ++i)
     {
       // The last coordinate, p_src[3] is guaranteed to be set to 1.0 in registration.hpp
-      pcl::Vector4fMapConst p_src = gicp_->tmp_src_->points[(*gicp_->tmp_idx_src_)[i]].getVector4fMap();
+      const Eigen::Vector4f p_src = gicp_->tmp_src_->points[(*gicp_->tmp_idx_src_)[i]].getVector4fMap() - gicp_->center_;
       // The last coordinate, p_tgt[3] is guaranteed to be set to 1.0 in registration.hpp
-      pcl::Vector4fMapConst p_tgt = gicp_->tmp_tgt_->points[(*gicp_->tmp_idx_tgt_)[i]].getVector4fMap();
+      const Eigen::Vector4f p_tgt = gicp_->tmp_tgt_->points[(*gicp_->tmp_idx_tgt_)[i]].getVector4fMap() - gicp_->center_;
       // Estimate the distance (cost function)
       // The last coordiante is still guaranteed to be set to 1.0
       Eigen::Vector4f res = transformation_matrix * p_src - p_tgt;
@@ -305,9 +315,9 @@ pclomp::GeneralizedIterativeClosestPoint<PointSource, PointTarget>::Optimization
     for(int i = 0; i < m; ++i)
     {
       // The last coordinate, p_src[3] is guaranteed to be set to 1.0 in registration.hpp
-      pcl::Vector4fMapConst p_src = gicp_->tmp_src_->points[(*gicp_->tmp_idx_src_)[i]].getVector4fMap();
+      const Eigen::Vector4f p_src = gicp_->tmp_src_->points[(*gicp_->tmp_idx_src_)[i]].getVector4fMap() - gicp_->center_;
       // The last coordinate, p_tgt[3] is guaranteed to be set to 1.0 in registration.hpp
-      pcl::Vector4fMapConst p_tgt = gicp_->tmp_tgt_->points[(*gicp_->tmp_idx_tgt_)[i]].getVector4fMap();
+      const Eigen::Vector4f p_tgt = gicp_->tmp_tgt_->points[(*gicp_->tmp_idx_tgt_)[i]].getVector4fMap() - gicp_->center_;
 
       Eigen::Vector4f pp(transformation_matrix * p_src);
       // The last coordiante is still guaranteed to be set to 1.0
@@ -355,9 +365,9 @@ pclomp::GeneralizedIterativeClosestPoint<PointSource, PointTarget>::Optimization
   for (int i = 0; i < m; ++i)
   {
     // The last coordinate, p_src[3] is guaranteed to be set to 1.0 in registration.hpp
-    pcl::Vector4fMapConst p_src = gicp_->tmp_src_->points[(*gicp_->tmp_idx_src_)[i]].getVector4fMap ();
+    const Eigen::Vector4f p_src = gicp_->tmp_src_->points[(*gicp_->tmp_idx_src_)[i]].getVector4fMap () - gicp_->center_;
     // The last coordinate, p_tgt[3] is guaranteed to be set to 1.0 in registration.hpp
-    pcl::Vector4fMapConst p_tgt = gicp_->tmp_tgt_->points[(*gicp_->tmp_idx_tgt_)[i]].getVector4fMap ();
+    const Eigen::Vector4f p_tgt = gicp_->tmp_tgt_->points[(*gicp_->tmp_idx_tgt_)[i]].getVector4fMap () - gicp_->center_;
     Eigen::Vector4f pp (transformation_matrix * p_src);
     // The last coordinate is still guaranteed to be set to 1.0
     Eigen::Vector3d res (pp[0] - p_tgt[0], pp[1] - p_tgt[1], pp[2] - p_tgt[2]);
@@ -416,6 +426,10 @@ pclomp::GeneralizedIterativeClosestPoint<PointSource, PointTarget>::computeTrans
     final_transformation_ = guess;
     return;
   }
+
+  Eigen::Vector4d centroid = Eigen::Vector4d::Zero ();
+  pcl::compute3DCentroid (output, centroid);
+  center_ << centroid.head<3> ().template cast<float> (), 0.0f;
 
   while(!converged_)
   {

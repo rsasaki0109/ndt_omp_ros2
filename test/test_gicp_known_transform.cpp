@@ -23,7 +23,29 @@ Cloud::Ptr makeTarget() {
   }
   return target;
 }
+struct GicpWithCovariances : pclomp::GeneralizedIterativeClosestPoint<Point,Point> {
+  const MatricesVector & targetCovariances() const {return *target_covariances_;}
+};
 }  // namespace
+// Moving the map must not change the shape of its surfaces.
+TEST(GicpOmp, CovariancesDoNotDependOnTheOrigin) {
+  const Cloud::Ptr near = makeTarget();
+  Cloud::Ptr far(new Cloud);
+  for (auto & p : *near) {  // on a 1/1024 m grid, so that adding 4096 m is exact
+    p.x=std::round(p.x*1024)/1024;p.y=std::round(p.y*1024)/1024;p.z=std::round(p.z*1024)/1024;
+    far->push_back(p);far->back().x+=4096;far->back().y-=4096;
+  }
+  std::vector<GicpWithCovariances::MatricesVector> covariances;
+  for (const auto & cloud : {near,far}) {
+    GicpWithCovariances reg;
+    reg.setInputSource(cloud);reg.setInputTarget(cloud);
+    Cloud aligned;reg.align(aligned);
+    covariances.push_back(reg.targetCovariances());
+  }
+  int different=0;
+  for (std::size_t i=0;i<near->size();++i) different+=(covariances[0][i]-covariances[1][i]).cwiseAbs().maxCoeff()>.05;
+  EXPECT_LT(different,static_cast<int>(near->size()/100)) << "of " << near->size();
+}
 TEST(GicpOmp, RecoversKnownTransforms) {
   const Cloud::Ptr target = makeTarget();
   for (int c=0;c<4;++c) {
@@ -117,6 +139,30 @@ void expectTooFewPointsThenRecovery(bool few_source) {
   reg.align(aligned,guess);
   EXPECT_TRUE(reg.hasConverged());
   EXPECT_LT((reg.getFinalTransformation()-fresh.getFinalTransformation()).cwiseAbs().maxCoeff(),1e-5f);
+}
+// The same scene, scan and start error give the same accuracy wherever the map has its origin.
+TEST(GicpOmp, RecoversKnownTransformFarFromTheOrigin) {
+  const Cloud::Ptr local = makeTarget();
+  Eigen::Matrix4f motion=Eigen::Matrix4f::Identity();
+  motion.block<3,1>(0,3)=Eigen::Vector3f(-.06f,.08f,-.02f);
+  motion.block<3,3>(0,0)=Eigen::AngleAxisf(.04f,Eigen::Vector3f::UnitZ()).toRotationMatrix();
+  Cloud::Ptr source(new Cloud);
+  pcl::transformPointCloud(*local,*source,motion.inverse().eval());
+  for (const float offset : {0.f,100.f,500.f,2000.f}) {
+    Eigen::Matrix4f place=Eigen::Matrix4f::Identity();
+    place(0,3)=offset;place(1,3)=-offset/2;
+    Cloud::Ptr target(new Cloud);
+    pcl::transformPointCloud(*local,*target,place);
+    pclomp::GeneralizedIterativeClosestPoint<Point,Point> reg;
+    reg.setInputSource(source);reg.setInputTarget(target);
+    reg.setCorrespondenceRandomness(20);reg.setMaxCorrespondenceDistance(.5);
+    reg.setTransformationEpsilon(.0001);reg.setMaximumIterations(40);
+    Cloud aligned;reg.align(aligned,place);
+    ASSERT_TRUE(reg.hasConverged()) << offset;
+    const Eigen::Matrix4f truth=place*motion, result=reg.getFinalTransformation();
+    EXPECT_LT((result.block<3,1>(0,3)-truth.block<3,1>(0,3)).norm(),.01f) << offset << " m from the origin";
+    EXPECT_LT((result.block<3,3>(0,0)-truth.block<3,3>(0,0)).cwiseAbs().maxCoeff(),.002f) << offset << " m from the origin";
+  }
 }
 TEST(GicpOmp, TooFewSourcePoints) { expectTooFewPointsThenRecovery(true); }
 TEST(GicpOmp, TooFewTargetPoints) { expectTooFewPointsThenRecovery(false); }
